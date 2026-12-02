@@ -14,9 +14,12 @@ dependencies:
   ## Pinned to our fork: the upstream /diagnostics handler builds the JSON for
   ## the whole mesh in the heap before sending, which peaks hard and leaks one
   ## router's JSON whenever a client gives up part way through the response.
-  ## The fork streams the set one router at a time.  Still present in upstream
-  ## main as of 0bad9f1 -- drop the fork once it is merged there.
-  ## On top of that it carries espressif/esp-thread-br#221 (cherry-picked):
+  ## The fork streams the set one router at a time.  Upstream merged that fix
+  ## on 2026-12-02 (espressif/esp-thread-br#219, e600a3c), after this firmware
+  ## was built; the pin stays on the fork until the move to upstream main,
+  ## which is a release of its own.
+  ## On top of that it carries espressif/esp-thread-br#221 (cherry-picked,
+  ## merged upstream as 14fee1d):
   ## /get_properties copied 17 bytes out of the 8-byte mesh-local prefix and
   ## reported it as fd..:fe80:...:8ce0/140.
   espressif/esp_ot_br_server:

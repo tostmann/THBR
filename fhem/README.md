@@ -31,11 +31,11 @@ as an *Espressif USB JTAG/serial debug unit*. That is the combination this was
 built and measured on.
 
 An **ESP32-C5** runs the same firmware and the container carries a build for
-both, picking the one that matches the chip it finds. It has about half the
-memory to spare, and on the C5s tested here the native USB port occasionally
-stopped answering until the chip was reset — see `addon/DOCS.md` before
-choosing one. The **ESP32-H2** cannot run this at all: Espressif ships no
-border-router library for it.
+both, picking the one that matches the chip it finds. With the Bluetooth proxy
+running it keeps about a third of the free memory a C6 does, and on the C5s
+tested here the native USB port occasionally stopped answering until the chip
+was reset — see `addon/DOCS.md` before choosing one. The **ESP32-H2** cannot
+run this at all: Espressif ships no border-router library for it.
 
 The stick carries the whole border router; the host only needs the container
 that turns its USB port into a network interface.

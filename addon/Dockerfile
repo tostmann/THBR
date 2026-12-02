@@ -13,9 +13,12 @@ FROM ${BUILD_FROM}
 
 # The Home Assistant base images are Alpine without Python; python:3-alpine
 # already carries one, and installing a second would just double the image.
+# esptool is pinned: thbrctl reads its output, and an open range let the two
+# architectures of one release ship different versions, depending on which
+# build host had what cached.  Raise it together with a flash test.
 RUN apk add --no-cache iproute2 \
  && (command -v python3 >/dev/null || apk add --no-cache python3 py3-pip) \
- && pip install --no-cache-dir --break-system-packages "esptool>=5"
+ && pip install --no-cache-dir --break-system-packages "esptool==5.7.0"
 
 WORKDIR /opt/thbr
 COPY tap_pump.py thbrctl.py webui.py logo.png logo-dark.png ./

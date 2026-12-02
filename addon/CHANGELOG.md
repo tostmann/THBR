@@ -4,6 +4,55 @@ Versions follow the Home Assistant style, `year.month.release`. The firmware
 that ships with each release carries its own number, shown on the add-on's page
 next to the one installed on the stick.
 
+## 2026.12.47
+
+Firmware 0.1.61, built with ESP-IDF 6.0.3. What THBR does is unchanged; the
+firmware takes in upstream bug fixes. Besides that, a `web_allow` list no
+longer locks Home Assistant out of the add-on's page, two log lines under
+plain Docker no longer speak of Home Assistant, and esptool is pinned.
+
+- **Firmware: built with ESP-IDF 6.0.3 instead of 6.0.1, and with mDNS 1.15.1
+  instead of 1.12.0.** THBR's own firmware code is unchanged. Among the
+  upstream fixes that reach the stick: its HTTP server now rejects a
+  `Content-Length` that does not fit in 32 bits instead of truncating it
+  (upstream's fix against request smuggling), and mDNS no longer frees a
+  queued packet while cleaning up its action and avoids a stack overflow in
+  its SRV and TXT collision checks.
+  Run on the test bench on a C6 stick for 22 days: no restart, free memory
+  flat, the border router up throughout, and the Bluetooth proxy's link to
+  the Matter server never dropped. For nearly all of that time no Thread
+  device was in the mesh, so the run says little about device traffic.
+  Afterwards a Matter light was commissioned through the stick's Bluetooth
+  proxy in 23 seconds and switched over Thread. That was the third attempt:
+  the first stopped at its last step (CommissioningComplete went unanswered),
+  and why is not established; the second, made without resetting the light
+  again, did not connect over Bluetooth. The stick then ran 18½ hours
+  overnight with that light and a second one in its mesh: no restart, free
+  memory flat, neither light lost its connection to its Matter server, and
+  both still switched in the morning. In all of these runs the C6 stick ran
+  under an older add-on image; this release's add-on was run for start-up,
+  the access rules and flashing only. On a blank C5 board the add-on flashed
+  the C5 build, and the border router came up with the Bluetooth proxy
+  connected and about 64 KB of memory free (a C6 keeps about 200 KB), watched
+  for five minutes. Right after the flash the C5 stayed silent on its USB port
+  until it was reset through its EN line — the RST button of a development
+  board; a reset over USB did not wake it.
+- **Under Home Assistant, a `web_allow` list no longer locks out the add-on's
+  own page.** The documentation says the option widens access beyond Home
+  Assistant's ingress, but a list of networks replaced the Supervisor's
+  networks, so a request through ingress — the add-on's own panel — would
+  have been refused with a 403. A list now comes on top of them.
+- **Under plain Docker the log no longer speaks of Home Assistant.** With
+  `THBR_WEB_ALLOW` set to a list of networks, the line announcing the web
+  interface said "(Home Assistant ingress; other sources refused)", and a
+  refused request was told the page is "reachable through Home Assistant
+  only", although outside Home Assistant there is no ingress. Both now name
+  the networks the page answers.
+- **esptool is pinned to 5.7.0.** The add-on reads its output when it flashes
+  the stick, and an open version range let each architecture's image take
+  whatever its build host resolved. Both now carry the version a C6 was
+  flashed with in testing.
+
 ## 2026.10.46
 
 Firmware 0.1.60. Corrections, most of them prompted by #2: log lines that

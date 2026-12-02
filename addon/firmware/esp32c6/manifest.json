@@ -1,15 +1,15 @@
 {
   "product": "THBR",
-  "fw": "0.1.60",
-  "build": "2026-10-20 02:04:35",
+  "fw": "0.1.61",
+  "build": "2026-11-08 23:24:57",
   "chip": "esp32c6",
   "flash_args": "--flash-mode dio --flash-freq 80m --flash-size 4MB",
   "images": [
     {
       "offset": "0x0",
       "file": "bootloader.bin",
-      "size": 22528,
-      "sha256": "c2452e2bd8485f54da667be2801ccacb60a80a81aefaca13ccdca9c9b4a6a76e"
+      "size": 22384,
+      "sha256": "f2501d9541939e69ae7f1c449ad88a2756377411990aed0a4214ce171681586e"
     },
     {
       "offset": "0x8000",
@@ -26,8 +26,8 @@
     {
       "offset": "0x10000",
       "file": "thbr.bin",
-      "size": 1736208,
-      "sha256": "676dc92753f0d6648336c2ac17cc70754c5d5d3bc55d1381b4d886932e5d7f81"
+      "size": 1762544,
+      "sha256": "172c898265a48c3c9d50f8c607e745efdf75b088ed4a1ab6a3ff64d627525918"
     }
   ]
 }

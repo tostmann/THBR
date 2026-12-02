@@ -17,10 +17,9 @@ USB port, so a new stick needs nothing but being plugged in.
   *Espressif USB JTAG/serial debug unit*.
 
 An ESP32-C5 runs this firmware too. It builds for that target unchanged, and
-on hardware it carries a border router in daily use: a network saved from a C6
-was restored onto one, the mesh reformed with every node, and the devices on it
-went on working without being commissioned again. About 130 KB of memory stays
-free there against 265 KB on a C6 — half, but steady.
+it has run a border router on hardware: a network saved from a C6 was restored
+onto one, the mesh reformed with every node, and the devices on it went on
+working without being commissioned again.
 
 A C5 build ships alongside the C6 one, and the add-on writes whichever matches
 the chip it finds. One thing is worth knowing before choosing a C5. On the C5s
@@ -29,8 +28,12 @@ the port stayed listed and enumerated, but nothing answered through it, and a
 USB bus reset did not help. It did not happen every time, and it has never
 happened on a C6. A board with a UART bridge makes it harmless — a reset over
 the bridge always revived it, and that takes no more than pulsing DTR and RTS.
-The Bluetooth proxy was measured on a C6; on a C5 it has to fit in what is left
-of a smaller budget, and that has not been tested here.
+After the add-on had flashed a blank C5, its USB port likewise stayed silent
+until the chip was reset through its EN line — the RST button of a
+development board. On a C5 the Bluetooth proxy starts and connects to the
+Matter server, and about 64 KB of memory stays free, against about 200 KB on
+a C6; that was watched for five minutes, and commissioning a device through a
+C5's radio has not been tested here.
 
 Installing and updating are ordinary add-on operations: the image is published
 per architecture and the Supervisor pulls it, so an update is a download rather
@@ -105,7 +108,7 @@ flash: auto
 | `device` | The stick's serial port, picked from the list of serial devices the host offers. |
 | `flash` | `auto` (default) flashes only a stick that answers nothing at all — a new stick, or one carrying a different firmware that does not respond. `upgrade` additionally replaces an older THBR when the add-on brings a newer one. `never` never writes the flash. |
 | `tap` | Name of the network interface the add-on creates. Default `tap0`. |
-| `web_allow` | Who may reach the add-on's page. Unset means Home Assistant only, which is what you want. `any` opens it to everything this machine is reachable on; a comma-separated list of addresses or networks opens it to those. |
+| `web_allow` | Who may reach the add-on's page. Unset means Home Assistant only, which is what you want. `any` opens it to everything this machine is reachable on; a comma-separated list of addresses or networks opens it to those as well, and Home Assistant keeps its access. |
 | `host_addr` / `stick_addr` | The private point-to-point addresses of the backbone, `192.168.45.1/24` and `192.168.45.2`. Change them only if that subnet collides with something on your network. |
 | `matter_addr` | Where the add-on forwards the stick's Bluetooth radio to, `host:port` of a Matter server that accepts a proxy radio. Default `127.0.0.1:5580`, which is Home Assistant's own Matter Server. **Set it to empty** on a machine with its own Bluetooth adapter: then nothing is forwarded, and the stick is told to stop offering its radio as well — which takes effect the next time the stick restarts. |
 | `stick_log` | How much of the stick's own log is repeated in this add-on's log. `quiet` (default) drops the border router's routine web and diagnostics chatter, which is the bulk of it and can otherwise push this add-on's own lines out of a rotated log within minutes. `all` repeats everything, `off` nothing. Warnings and errors are kept in every mode except `off`. |
@@ -267,7 +270,8 @@ proxied requests with `X-Ingress-Path`, but anything on the LAN can set that
 header itself, which makes it a label rather than a lock.
 
 `web_allow` widens this deliberately — `any`, or a list like
-`192.168.1.0/24, 192.168.1.7`. Running under plain Docker there is no ingress and
+`192.168.1.0/24, 192.168.1.7`, which comes on top of the Supervisor's network
+rather than in its place. Running under plain Docker there is no ingress and
 nothing to authenticate against, so the port stays open there and the add-on
 says so at startup.
 

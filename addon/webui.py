@@ -41,26 +41,61 @@ def _log(msg):
     print(f"{time.strftime('%H:%M:%S')} [thbr] {msg}", flush=True)
 
 
+def effective_allow(spec, supervised):
+    """The access setting in force, from the user's one and where we run.
+
+    Unset means ingress under the Supervisor and no restriction without one.
+    Under the Supervisor a list widens ingress instead of replacing it: the
+    add-on's own panel arrives through ingress, and a list that left it out
+    would refuse the panel itself.
+    """
+    spec = (spec or "").strip()
+    if not spec:
+        return "ingress" if supervised else "any"
+    parts = [p.strip().lower() for p in spec.split(",")]
+    if supervised and spec.lower() not in ("any", "all", "*") and "ingress" not in parts:
+        return "ingress," + spec
+    return spec
+
+
 def parse_allow(spec):
     """Networks that may reach this server, or None for no restriction.
 
-    "ingress" is the Supervisor's networks, "any" lifts the restriction, and
-    anything else is read as a comma-separated list of addresses or CIDRs.
+    "any" lifts the restriction; anything else is a comma-separated list of
+    addresses or CIDRs, in which "ingress" stands for the Supervisor's networks.
+    Empty means "ingress".
     """
     spec = (spec or "").strip()
     if spec.lower() in ("any", "all", "*"):
         return None
-    parts = INGRESS_NETS if spec.lower() in ("", "ingress") else spec.split(",")
     nets = []
-    for part in parts:
+    for part in spec.split(",") if spec else ["ingress"]:
         part = part.strip()
         if not part:
+            continue
+        if part.lower() == "ingress":
+            nets.extend(ipaddress.ip_network(n) for n in INGRESS_NETS)
             continue
         try:
             nets.append(ipaddress.ip_network(part, strict=False))
         except ValueError:
             _log(f"web access: ignoring '{part}', not an address or network")
     return nets or [ipaddress.ip_network("127.0.0.0/8")]
+
+
+def describe_allow(nets):
+    """Who may reach this server, in words for the log; None means anyone."""
+    if nets is None:
+        return None
+    ingress = [ipaddress.ip_network(n) for n in INGRESS_NETS]
+    has_ingress = all(n in nets for n in ingress)
+    rest = []
+    for n in nets:
+        if not (has_ingress and n in ingress) and str(n) not in rest:
+            rest.append(str(n))
+    if has_ingress:
+        return "Home Assistant ingress" + (" and " + ", ".join(rest) if rest else "")
+    return ", ".join(rest)
 
 PAGE = r"""<!doctype html><html><head><meta charset="utf-8">
 <title>THBR</title><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -611,9 +646,12 @@ class Handler(BaseHTTPRequestHandler):
         seen = CTX.setdefault("refused", set())
         if peer not in seen:
             seen.add(peer)
+            who = describe_allow(CTX.get("allow"))
+            where = ("through Home Assistant only" if who == "Home Assistant ingress"
+                     else f"only from {who}")
             _log(f"web access refused for {peer}: this page and its controls are "
-                 "reachable through Home Assistant only.  Set the 'web_allow' "
-                 "option (or THBR_WEB_ALLOW) to widen that deliberately.")
+                 f"reachable {where}.  Set the 'web_allow' option (or "
+                 "THBR_WEB_ALLOW) to widen that deliberately.")
         self._send(403, "not available from here", "text/plain")
 
     def _send(self, code, body, ctype="application/json"):

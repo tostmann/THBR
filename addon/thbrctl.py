@@ -37,7 +37,9 @@ Environment:
   THBR_WEB_ALLOW     who may reach the web interface: 'ingress' (Home
                      Assistant only), 'any', or a comma-separated list of
                      addresses/CIDRs.  Defaults to 'ingress' under the
-                     Supervisor and 'any' without one.
+                     Supervisor and 'any' without one.  Under the Supervisor
+                     a list comes on top of ingress; elsewhere it is all
+                     there is, and may name 'ingress' itself.
 
 Flash policy rationale: there is no OTA on the stick and every flash costs the
 mesh about a minute of border routing, so a running stick is never reflashed
@@ -1914,20 +1916,26 @@ def cmd_run():
         # Under the Supervisor the page is reached through ingress, which
         # authenticates; the raw port is on every host interface only because
         # the pump needs the host's network namespace, and nothing but ingress
-        # has business there.  Without a Supervisor there is no ingress and the
-        # port is the only way in, so it stays open — and says so.
-        allow = ENV["web_allow"] or ("ingress" if os.environ.get("SUPERVISOR_TOKEN")
-                                     else "any")
+        # has business there.  A web_allow list widens that.  Without a
+        # Supervisor there is no ingress and the port is the only way in, so it
+        # stays open — and says so.
+        allow = webui.effective_allow(ENV["web_allow"],
+                                      bool(os.environ.get("SUPERVISOR_TOKEN")))
         webui.start(ENV, REQ_FILE, RES_FILE, LOG_MIRROR, m["fw"], WEB_PORT, allow,
                     ENV["release"])
-        if webui.parse_allow(allow) is None:
+        who = webui.describe_allow(webui.CTX.get("allow"))
+        if who is None:
             log(f"web interface on port {WEB_PORT}, reachable from anywhere this "
                 "host is.  It can flash the stick and hand out the Thread "
                 "credentials, so put it behind something or set THBR_WEB_ALLOW "
                 "to a network you trust.")
-        else:
+        elif who == "Home Assistant ingress":
             log(f"web interface on port {WEB_PORT} (Home Assistant ingress; "
                 f"other sources refused)")
+        else:
+            # A list: under plain Docker there is no ingress, so do not claim
+            # one; under the Supervisor the list comes on top of it.
+            log(f"web interface on port {WEB_PORT}, reachable only from {who}")
     except OSError as e:
         log(f"could not start the web interface on port {WEB_PORT}: {e}")
 

@@ -18,6 +18,11 @@ NAMESPACE="${THBR_NAMESPACE:-tostmann}"
 VERSION="$(sed -n 's/^version: *"\(.*\)"/\1/p' "$ROOT/addon/config.yaml")"
 [ -n "$VERSION" ] || { echo "no version in addon/config.yaml" >&2; exit 1; }
 
+# The page's access rules and its JavaScript, before anything is built.  Both
+# have shipped broken once while every other check was green.
+python3 -I "$ROOT/scripts/check_webui.py" \
+    || { echo "scripts/check_webui.py failed -- not publishing" >&2; exit 1; }
+
 # A version that is already on the registry must not be published a second
 # time with different content.
 #
