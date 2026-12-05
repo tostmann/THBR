@@ -11,21 +11,24 @@ dependencies:
   ## integration import the dataset and commission Matter-over-Thread devices,
   ## rather than merely discovering the router over mDNS.  Lives in the
   ## esp-thread-br SDK, not the registry, hence the git path dependency.
-  ## Pinned to our fork: the upstream /diagnostics handler builds the JSON for
-  ## the whole mesh in the heap before sending, which peaks hard and leaks one
-  ## router's JSON whenever a client gives up part way through the response.
-  ## The fork streams the set one router at a time.  Upstream merged that fix
-  ## on 2026-12-02 (espressif/esp-thread-br#219, e600a3c), after this firmware
-  ## was built; the pin stays on the fork until the move to upstream main,
-  ## which is a release of its own.
-  ## On top of that it carries espressif/esp-thread-br#221 (cherry-picked,
-  ## merged upstream as 14fee1d):
-  ## /get_properties copied 17 bytes out of the 8-byte mesh-local prefix and
-  ## reported it as fd..:fe80:...:8ce0/140.
+  ## Pinned by commit to upstream main.  Up to firmware 0.1.61 this pointed at
+  ## a fork of ours with two fixes that upstream has since merged:
+  ## espressif/esp-thread-br#219 (e600a3c) streams /diagnostics one router at
+  ## a time instead of building the whole mesh's JSON in the heap, and no
+  ## longer leaks a router's JSON when a client gives up part way through;
+  ## #221 (14fee1d) stops /get_properties copying 17 bytes out of the 8-byte
+  ## mesh-local prefix.  The fork's branch stays, because older releases pin
+  ## commits on it.
+  ## This commit brings REST API 2.0.0 (aa59994), which follows ot-br-posix:
+  ## /node and dataset JSON use lower camel case (networkName, extPanId,
+  ## routerCount, a role string in state), and the fields of a dataset sent as
+  ## JSON with the old capitalised keys are ignored, or the write is refused.
+  ## Home Assistant tells the two apart since python-otbr-api 2.10.0 (Home
+  ## Assistant 2026.5); datasets as hex TLVs (text/plain) are unaffected.
   espressif/esp_ot_br_server:
-    git: https://github.com/tostmann/esp-thread-br.git
+    git: https://github.com/espressif/esp-thread-br.git
     path: components/esp_ot_br_server
-    version: 4702be7882b6abc5d10d5934ce7ff4ec108e9119
+    version: 14fee1d83e5ad9e8a0473fad3a0faf07b08caba3
   ## Pulled in because esp_ot_br_server PRIV_REQUIREs it.  Kept inert: all
   ## EXAMPLE_CONNECT_* options are off, we bring up the backbone ourselves.
   protocol_examples_common:

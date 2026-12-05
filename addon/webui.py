@@ -575,9 +575,11 @@ def mesh_details(stick):
     info, nodes = {}, []
     try:
         n = json.loads(_get(f"http://{stick}/node", timeout=6))
-        info["name"] = n.get("NetworkName")
-        info["extpanid"] = n.get("ExtPanId")
-        info["routers"] = n.get("NumOfRouter")
+        # Firmware 0.1.62 on answers in ot-br-posix's lower camel case (REST
+        # API 2.0.0), older firmware with capitalised names; the page meets both.
+        info["name"] = n.get("networkName", n.get("NetworkName"))
+        info["extpanid"] = n.get("extPanId", n.get("ExtPanId"))
+        info["routers"] = n.get("routerCount", n.get("NumOfRouter"))
     except (urllib.error.URLError, OSError, ValueError):
         pass
     try:

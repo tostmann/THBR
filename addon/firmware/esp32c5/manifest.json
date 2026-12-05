@@ -1,7 +1,7 @@
 {
   "product": "THBR",
-  "fw": "0.1.61",
-  "build": "2026-11-08 23:27:10",
+  "fw": "0.1.62",
+  "build": "2026-12-02 13:18:19",
   "chip": "esp32c5",
   "flash_args": "--flash-mode dio --flash-freq 80m --flash-size 4MB",
   "images": [
@@ -21,13 +21,13 @@
       "offset": "0x320000",
       "file": "web_storage.bin",
       "size": 262144,
-      "sha256": "012fdbaa6658edf445b640f059e31ee69be729a81600d0de0cfaf2a050b72db0"
+      "sha256": "b82413ddc1aed4a310b35827c2b30eb6c5e5089bb2b636157871186c696b0a1c"
     },
     {
       "offset": "0x10000",
       "file": "thbr.bin",
-      "size": 1770912,
-      "sha256": "12ff12192f37d132a63a9e7996cbb59d1c9f4bcb9ea950ddc143fff46c536c98"
+      "size": 1797136,
+      "sha256": "ab3f2ab66399f75c9a96ba91d5f55f4002e6235d050de10db74765551284d761"
     }
   ]
 }

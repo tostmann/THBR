@@ -4,6 +4,113 @@ Versions follow the Home Assistant style, `year.month.release`. The firmware
 that ships with each release carries its own number, shown on the add-on's page
 next to the one installed on the stick.
 
+## 2026.12.48
+
+Firmware 0.1.62. The stick's REST server is now Espressif's own, as published
+in esp-thread-br, instead of THBR's fork of it, and it speaks version 2.0.0 of
+that API, which names things the way ot-br-posix does. **This needs Home
+Assistant 2026.5 or newer**: the Supervisor will not install or update the
+add-on on an older one. Under plain Docker nothing checks the version, and
+with `THBR_FLASH=upgrade` the container puts 0.1.62 on the stick whatever
+Home Assistant runs: with one older than 2026.5, stay on
+`tostmann/thbr:2026.12.47` until Home Assistant is updated.
+`flash: auto` now updates a running stick in one case: an ESP32-C6 on THBR
+older than 0.1.62, once, under the Supervisor. Any other running stick is
+left as before: use the button on the add-on's page, or set
+`flash: upgrade`.
+
+- **Firmware: the REST server from upstream esp-thread-br (commit 14fee1d)
+  instead of THBR's fork.** The two fixes the fork carried have been merged
+  there: `/diagnostics` sends the mesh one router at a time instead of
+  building the whole answer in memory, and no longer leaks memory when a
+  client gives up part way through; `/get_properties` no longer reads past
+  the end of the mesh-local prefix.
+- **REST API 2.0.0: `/node` and datasets in JSON use ot-br-posix's names.**
+  They are in lower camel case now (`networkName`, `extPanId`, `routerCount`,
+  and `state` as a word such as `leader`), and a dataset sent as JSON has to
+  use these names too. Datasets as hex (`text/plain`) carry the same content
+  but now come in upper case; `/diagnostics` is unchanged. Home Assistant's
+  OTBR integration reads and writes the new names from 2026.5 on. Home
+  Assistant 2026.3, tried here, still loaded the integration but could no
+  longer fetch the border router's details. Scripts of your own that read
+  `/node` need the new names.
+- **New endpoints come with it:** `/api/actions`, `/api/devices`,
+  `/api/diagnostics` and `/api/node`, the commissioner's state and joiners
+  under `/node/commissioner/`, `/node/coprocessor/version` and
+  `/.well-known/thread/br-rest`. Like the rest of the API they take no
+  authentication, and some of them change things: they start the
+  commissioner, admit joiners or start scans.
+- **The add-on reads both spellings**, so its network check and its page work
+  with the new firmware and with an older one that has not been flashed yet.
+- **Firmware 0.1.61 and Home Assistant 2026.5 or newer: a channel change
+  leaves a pending dataset behind that never takes effect.** The firmware
+  does not read the names Home Assistant now writes. It answers the first
+  such change with 201, keeps the channel, and stores a randomly generated
+  network as the pending dataset: another network key, PAN ID and extended
+  PAN ID, and neither a pending timestamp nor a delay timer. The dataset
+  stays, also through the update to 0.1.62. While it is there, Home
+  Assistant 2026.10 and newer refuses every further channel change ("a
+  pending dataset is already in place"), and 2026.5 to 2026.9 gets an
+  error from 0.1.61. Older firmware was not tried.
+- **The add-on replaces such a dataset.** Every five minutes it reads the
+  stick's pending dataset. One without a delay timer can never take effect,
+  and the add-on puts the network in use in its place: the active dataset
+  with its timestamp one higher and a delay of 30 seconds. The firmware lays
+  this over the dataset it holds, so every field of the network in use is
+  kept, and a field that only the stuck dataset carries is taken over: a
+  wake-up channel, say, if the network in use has none. The add-on's next
+  look compares the result with the network before and names any field that
+  changed. The channel does not change by this: change it again once the
+  stick runs 0.1.62.
+- **`flash: auto` updates an ESP32-C6 stick on THBR older than 0.1.62 by
+  itself, once.** Only under the Supervisor, which installs this release on
+  Home Assistant 2026.5 or newer and on nothing older; under plain Docker
+  the log says how to update instead. An attempt that failed is not
+  repeated by itself. A C5 stick is not updated by itself, because the C5
+  build of 0.1.62 has not run on hardware. `flash: never` still writes
+  nothing.
+- **Documentation: `host_addr` and `stick_addr` do not move the stick.** The
+  stick's side of both addresses is fixed when its firmware is built. The
+  documentation said the options could be changed; changing them only cuts
+  the add-on off from the stick.
+
+Run on the test bench on a C6 stick with two Matter lights in its mesh: the
+add-on flashed the firmware, and the stick resumed its network unchanged.
+Home Assistant 2026.3 loaded its OTBR integration but could not fetch the
+border router's details, as expected. Through python-otbr-api 2.10 and 3.1,
+the versions in Home Assistant 2026.5 to 2026.9 and from 2026.11, every read
+answered. A channel change to the channel in use, through the library's
+`set_channel()` with its default five-minute delay, took effect with both
+lights still in the mesh: once through 3.1 with the stick leading the mesh,
+once through 2.10 with a light leading it. A light switched before the first
+change and after each. With the same mesh about 190 KB of memory stays free,
+about 6 KB less than with firmware 0.1.61. The C5 build has not been run on
+hardware: the C5 board's USB port stopped answering before it could be
+flashed, as described in the C5 note of the documentation.
+
+The stuck pending dataset and the add-on's answer to it were tried on a
+second C6 stick, alone in a network of its own. On firmware 0.1.61, a channel
+change through python-otbr-api 3.1 left the dataset described above. The
+add-on, with `flash: never`, replaced it 72 seconds after starting; about 30
+seconds later the active dataset was the one before in everything but its
+timestamp, and the add-on's next look said so. With a second such dataset
+and `flash: auto`, the add-on left the stick alone under plain Docker and
+logged why. With a stand-in Supervisor token in its environment, not under a
+real Supervisor, it updated the stick to 0.1.62 at start, then replaced the
+dataset the update had carried over, with the same result. A pending dataset
+with a delay timer was left alone. Not tried: a stick that is not leading its
+network or shares it with other devices, a network in use without a wake-up
+channel, and the C5.
+
+This release then ran for 37 hours on the test bench, as the aarch64 image
+under plain Docker with `flash: never`, on the C6 stick with the two lights.
+The amd64 image is built from the same files and has not run on hardware.
+The stick did not restart, and about 190 KB of its memory stayed free
+throughout, with no trend; only in samples taken while the add-on walked the
+mesh was it 6 to 7 KB less. That walk, every 15 minutes, found both lights
+each time, and the add-on's look at the pending dataset, every five minutes,
+found nothing to replace.
+
 ## 2026.12.47
 
 Firmware 0.1.61, built with ESP-IDF 6.0.3. What THBR does is unchanged; the

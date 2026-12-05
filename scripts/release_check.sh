@@ -41,8 +41,9 @@ SHIPPED=(addon main fhem tools scripts README.md LICENSE NOTICE repository.yaml
 NOISE='^(main/version\.h|build_number\.txt)$'
 
 # Markers that must survive in the resolved tree.  Each is a canary for a fix
-# that is ours and not upstream's: if the component is ever re-resolved from a
-# source that lacks it, the build goes quiet and the bug comes back.  A marker
+# THBR depends on -- the diagnostics streaming started as ours and is upstream
+# since esp-thread-br#219: if the component is ever re-resolved from a source
+# that lacks it, the build goes quiet and the bug comes back.  A marker
 # is not a proof the fix is complete -- it is a proof it is still there.
 MARKERS=("managed_components/espressif__esp_ot_br_server/src/esp_br_web.c:stream_diagnostic_set")
 
@@ -144,7 +145,7 @@ done
 
 #     A file newer than the component hash beside it was written after the
 #     manager resolved the component — i.e. by hand.  That edit exists nowhere
-#     else: not in git, not in the lock, not in the fork.
+#     else: not in git, not in the lock, not upstream.
 for hashfile in managed_components/*/.component_hash; do
     [ -e "$hashfile" ] || continue
     comp="$(dirname "$hashfile")"
@@ -153,7 +154,7 @@ for hashfile in managed_components/*/.component_hash; do
         note "hand-edited files in a resolved component ($(basename "$comp")):"
         echo "$edited" | sed 's/^/  /'
         echo "  These are gitignored and generated: the next resolve overwrites them"
-        echo "  without a word. Push the change to the pinned fork instead."
+        echo "  without a word. Put the change into the source the pin points at."
     fi
 done
 

@@ -15,6 +15,10 @@ USB port, so a new stick needs nothing but being plugged in.
 - An ESP32-C6 board with 4 MB flash, connected by its **native USB port**
   (USB-Serial/JTAG). It appears in the add-on's device list as an
   *Espressif USB JTAG/serial debug unit*.
+- Home Assistant 2026.5 or newer. From firmware 0.1.62 the stick's REST API
+  names things the way ot-br-posix does, and Home Assistant's OTBR integration
+  reads and writes those names from 2026.5 on. The Supervisor will not install
+  or update the add-on on an older Home Assistant.
 
 An ESP32-C5 runs this firmware too. It builds for that target unchanged, and
 it has run a border router on hardware: a network saved from a C6 was restored
@@ -106,10 +110,10 @@ flash: auto
 | Option | Meaning |
 |---|---|
 | `device` | The stick's serial port, picked from the list of serial devices the host offers. |
-| `flash` | `auto` (default) flashes only a stick that answers nothing at all — a new stick, or one carrying a different firmware that does not respond. `upgrade` additionally replaces an older THBR when the add-on brings a newer one. `never` never writes the flash. |
+| `flash` | `auto` (default) flashes a stick that answers nothing at all — a new stick, or one carrying a different firmware that does not respond — and, once, an ESP32-C6 stick running THBR older than 0.1.62, the first firmware with the REST API names Home Assistant 2026.5 and newer writes. An attempt that failed is not repeated by itself, and a C5 stick is left to you. `upgrade` additionally replaces any older THBR when the add-on brings a newer one. `never` never writes the flash. |
 | `tap` | Name of the network interface the add-on creates. Default `tap0`. |
 | `web_allow` | Who may reach the add-on's page. Unset means Home Assistant only, which is what you want. `any` opens it to everything this machine is reachable on; a comma-separated list of addresses or networks opens it to those as well, and Home Assistant keeps its access. |
-| `host_addr` / `stick_addr` | The private point-to-point addresses of the backbone, `192.168.45.1/24` and `192.168.45.2`. Change them only if that subnet collides with something on your network. |
+| `host_addr` / `stick_addr` | The private point-to-point addresses of the backbone, `192.168.45.1/24` and `192.168.45.2`. Leave them as they are: the stick's side of both is fixed in its firmware, so changing them here only cuts the add-on off from the stick. |
 | `matter_addr` | Where the add-on forwards the stick's Bluetooth radio to, `host:port` of a Matter server that accepts a proxy radio. Default `127.0.0.1:5580`, which is Home Assistant's own Matter Server. **Set it to empty** on a machine with its own Bluetooth adapter: then nothing is forwarded, and the stick is told to stop offering its radio as well — which takes effect the next time the stick restarts. |
 | `stick_log` | How much of the stick's own log is repeated in this add-on's log. `quiet` (default) drops the border router's routine web and diagnostics chatter, which is the bulk of it and can otherwise push this add-on's own lines out of a rotated log within minutes. `all` repeats everything, `off` nothing. Warnings and errors are kept in every mode except `off`. |
 
@@ -162,8 +166,8 @@ or with `GET /node/dataset/active`.
    more — an interface renamed, say — it adds the one Home Assistant would
    pick by itself.
 3. **Settings → Devices & services → Add integration → Open Thread Border
-   Router**, and give it `http://192.168.45.2` (the `stick_addr` option, if you
-   changed it). Home Assistant imports the Thread network from the router.
+   Router**, and give it `http://192.168.45.2`. Home Assistant imports the
+   Thread network from the router.
    This one is typed in rather than offered: the router does announce itself
    over mDNS, but that feeds the *Thread* integration; the *Open Thread Border
    Router* integration has no discovery except for Home Assistant's own
@@ -429,10 +433,25 @@ still reports the best possible link quality. Measured on this hardware: 100 %
 packet loss at 500 bytes when adjacent, 0 % at two metres.
 
 **No Thread devices reachable, although the border router is running** — the
-add-on reports this itself: every ten minutes it pings an address inside the
+add-on reports this itself: every five minutes it pings an address inside the
 Thread network and logs either `mesh reachable: …` with the round-trip time, or
 `MESH NOT REACHABLE`. If the route is in place and nothing answers, something
 between the host and the interface is filtering.
+
+**A channel change from Home Assistant did nothing, and the add-on log says
+the stick holds a pending dataset that never takes effect** — that is
+firmware 0.1.61 (older ones were not tried) with Home Assistant 2026.5 or
+newer. The firmware does not read the names this Home Assistant writes,
+answers as if the change had worked, and stores an unrelated, randomly
+generated network as the pending dataset. Without a delay timer that
+dataset never takes effect, but while it is there Home Assistant 2026.10
+and newer refuses to change the channel at all. The add-on replaces it with
+the network in use and says so in its log. Every field of the network in
+use is kept; a field that only the unrelated dataset carries, such as a
+wake-up channel the network in use does not have, is taken over, and the
+log names it. With `flash: auto` the add-on also updates a C6 stick to
+0.1.62 by itself; on a C5, with `flash: never`, or if that update failed,
+use the update button. Then change the channel again.
 
 ## Its own network
 

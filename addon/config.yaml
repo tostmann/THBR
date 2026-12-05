@@ -1,10 +1,18 @@
 # Home Assistant add-on manifest.  The same directory is also the build context
 # for the plain-Docker image (docker build -t thbr addon/).
 name: THBR Thread Border Router
-version: "2026.12.47"
+version: "2026.12.48"
 slug: thbr
 description: Thread border router on an ESP32-C6 stick, reached over its USB port — no Ethernet chip, no radio co-processor on this machine.
 url: https://github.com/tostmann/THBR
+
+# From firmware 0.1.62 the stick's REST API names things the way ot-br-posix
+# does (lower camel case), and Home Assistant's OTBR integration reads and
+# writes those names from 2026.5 on (python-otbr-api 2.10).  Home Assistant
+# 2026.3, tried on the bench, still loaded the integration but could no longer
+# fetch the border router's details -- so the Supervisor is told not to
+# install or update the add-on on anything older than 2026.5.
+homeassistant: "2026.5.0"
 
 # Published per architecture on Docker Hub, tagged with the version above, so
 # installing is a pull rather than a ten-minute build on the user's machine.

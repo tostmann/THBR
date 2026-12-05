@@ -24,7 +24,12 @@ port, so a new stick needs nothing but being plugged in.
 
 - An ESP32-C6 board with its native USB port (USB-Serial/JTAG) connected to
   the Docker host. 4 MB flash.
-- Home Assistant Core in Docker with `network_mode: host`.
+- Home Assistant Core 2026.5 or newer in Docker with `network_mode: host`.
+  Nothing checks the version here. From firmware 0.1.62 the stick's REST API
+  names things the way ot-br-posix does, and Home Assistant's OTBR integration
+  reads and writes those names from 2026.5 on; Home Assistant 2026.3, tried
+  here, still loaded the integration but could no longer fetch the border
+  router's details.
 - The Matter integration (python-matter-server) if you want Matter devices;
   it needs no THBR-specific settings.
 
@@ -139,12 +144,15 @@ because that saved copy is the only way back.
 
 | value     | behaviour |
 |-----------|-----------|
-| `auto`    | default — flash only a stick that answers nothing at all (new stick, RCP image) |
+| `auto`    | default — flash a stick that answers nothing at all (new stick, RCP image); as a Home Assistant add-on also, once, a C6 stick running THBR older than 0.1.62 |
 | `upgrade` | additionally replace an older THBR or a foreign OTBR firmware when the image carries a different version |
 | `never`   | never write the flash |
 
-There is no OTA on the stick and a running border router is never reflashed
-unasked.
+There is no OTA on the stick, and a running border router is not reflashed
+unasked. The one exception needs the Home Assistant Supervisor, which
+installs this release only on Home Assistant 2026.5 or newer: under plain
+Docker nothing tells which Home Assistant runs, so a stick older than 0.1.62
+is left alone, and the log says how to update it.
 
 ## Lending the stick's Bluetooth (`THBR_MATTER_ADDR`)
 
@@ -220,9 +228,10 @@ The backbone is a private point-to-point link: host `192.168.45.1/24`,
 stick `192.168.45.2`. The stick's ot-br-posix-compatible REST API answers on
 `http://192.168.45.2/` (port 80; `/node`, `/node/dataset/active`,
 `/diagnostics`, …) and its firmware info on `http://192.168.45.2:8082/version`
-and `/status`. Change the addresses with `THBR_HOST_ADDR` / `THBR_STICK_ADDR`
-only if the subnet collides with something on your host (the stick side is a
-firmware build option).
+and `/status`. The stick's side of both addresses is fixed when its firmware
+is built (`CONFIG_THBR_TAP_STICK_IPV4`, `CONFIG_THBR_TAP_HOST_IPV4`), and the
+bundled firmware uses these two: change `THBR_HOST_ADDR` / `THBR_STICK_ADDR`
+only together with a firmware built for the new ones.
 
 ## Troubleshooting
 

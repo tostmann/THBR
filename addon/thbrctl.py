@@ -24,7 +24,9 @@ Environment:
   THBR_LOG_PORT      UDP port the firmware logs to                   (5514)
   THBR_MTU           backbone MTU                                    (1500)
   THBR_FLASH         auto | upgrade | never                          (auto)
-                     auto:    flash only a stick that answers nothing at all
+                     auto:    flash a stick that answers nothing at all, and,
+                              under the Supervisor, once a C6 whose THBR is
+                              older than 0.1.62
                      upgrade: also replace any other / older firmware
                      never:   never touch the flash
   THBR_PROBE_TIMEOUT seconds to wait for the stick after the pump starts (30)
@@ -42,14 +44,22 @@ Environment:
                      there is, and may name 'ingress' itself.
 
 Flash policy rationale: there is no OTA on the stick and every flash costs the
-mesh about a minute of border routing, so a running stick is never reflashed
+mesh about a minute of border routing, so a running stick is not reflashed
 without being asked (THBR_FLASH=upgrade or `thbrctl flash`).  A stick that
-answers nothing is either new, carries an RCP image, or is broken — the one
-case where flashing is the obvious next step.
+answers nothing is either new, carries an RCP image, or is broken — the case
+where flashing is the obvious next step.  The one exception is THBR older
+than 0.1.62 on a C6 under the Supervisor: 0.1.62 is the first firmware with
+the REST API names that Home Assistant 2026.5 and newer writes datasets
+with, and on 0.1.61 a channel change from such a Home Assistant leaves a
+pending dataset behind that never takes effect (see repair_stuck_pending).
+Such a stick is upgraded once; an attempt that failed is not repeated
+unasked.  Left out are the C5, whose build of 0.1.62 has not run on
+hardware, and plain Docker, where nothing tells which Home Assistant runs.
 """
 import base64
 import errno
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
@@ -80,6 +90,8 @@ RESTORE_RES = os.path.join(RUN_DIR, "restore.result")
 BACKUP_DIR = "/data/backups"
 # What network the stick was on the last time we looked.  See check_identity().
 IDENTITY_FILE = "/data/network-identity.json"
+# How the automatic upgrade of the stick went, if there was one.  See auto_upgrade().
+AUTO_UPGRADE_FILE = "/data/auto-upgrade.json"
 RES_FILE = os.path.join(RUN_DIR, "flash.result")
 PID_FILE = os.path.join(RUN_DIR, "supervisor.pid")
 
@@ -225,8 +237,13 @@ def verify_bundle(m):
 # --------------------------------------------------------------------------- stick probing
 
 def http_json(url, timeout=3.0):
-    with urllib.request.urlopen(url, timeout=timeout) as r:
-        return json.loads(r.read().decode())
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return json.loads(r.read().decode())
+    except http.client.HTTPException as e:
+        # A reply cut short -- the stick restarting mid-answer -- is not an
+        # OSError, and every caller treats OSError as "no answer": make it one.
+        raise OSError(f"{type(e).__name__}: {e}") from e
 
 
 def probe():
@@ -1394,6 +1411,79 @@ def restore_nvs(name):
     return "OK" if ok else "FAILED"
 
 
+# --------------------------------------------------------------------------- the one automatic upgrade
+
+# 0.1.62 is the first firmware with REST API 2.0.0, whose names Home Assistant
+# 2026.5 and newer (python-otbr-api 2.10) writes datasets with.  On 0.1.61 a
+# channel change from such a Home Assistant does not take effect and leaves a
+# pending dataset behind that never does -- measured, see repair_stuck_pending().
+AUTO_UPGRADE_BELOW = (0, 1, 62)
+# The C5 is left out: its build of 0.1.62 has not run on hardware.
+AUTO_UPGRADE_CHIPS = ("esp32c6",)
+AUTO_UPGRADE_TAG = "automatic upgrade"
+
+
+def fw_tuple(text):
+    """(major, minor, build) of a version such as '0.1.61', or None."""
+    nums = re.findall(r"\d+", text or "")
+    return tuple(int(n) for n in nums[:3]) if len(nums) >= 3 else None
+
+
+def auto_upgrade(info, m):
+    """The one case in which `auto` replaces a THBR that is running.
+
+    Returns the reason to flash, or None.  Only under the Supervisor, which
+    installs this release on Home Assistant 2026.5 or newer and on nothing
+    older: under plain Docker nothing tells which Home Assistant this is.
+    Once only: an attempt that failed is remembered for this stick and not
+    repeated unasked -- a stick that cannot be flashed must not cost the mesh
+    a minute at every start.
+    """
+    have, want = fw_tuple(info.get("fw")), fw_tuple(m.get("fw"))
+    if have is None or want is None or have >= AUTO_UPGRADE_BELOW or want < AUTO_UPGRADE_BELOW:
+        return None
+    why = (f"THBR {info.get('fw')} is older than 0.1.62, the first firmware with the "
+           f"REST API names that Home Assistant 2026.5 and newer writes datasets with")
+    chip = normalise_chip(info.get("chip") or "")
+    if chip not in AUTO_UPGRADE_CHIPS:
+        log(f"{why}.  On an {chip or 'unknown chip'} the add-on does not replace it by "
+            f"itself; the update button on the add-on's page does, when you choose to.")
+        return None
+    if not os.environ.get("SUPERVISOR_TOKEN"):
+        log(f"{why}.  Without a Home Assistant Supervisor nothing tells which Home "
+            f"Assistant runs here, and this release needs 2026.5 or newer, so the stick "
+            f"is not replaced by itself: use the update button on the web page, or set "
+            f"THBR_FLASH=upgrade.")
+        return None
+    try:
+        with open(AUTO_UPGRADE_FILE) as fh:
+            last = json.load(fh)
+    except (OSError, ValueError):
+        last = {}
+    if not isinstance(last, dict):
+        last = {}
+    if last.get("mac") == info.get("mac") and last.get("to") == m["fw"] and last.get("ok") is False:
+        log(f"the automatic upgrade to {m['fw']} failed at {last.get('at')} and is not "
+            f"tried again by itself.  Use the update button on the add-on's page.")
+        return None
+    return f"{AUTO_UPGRADE_TAG}: {why}"
+
+
+def note_auto_upgrade(info, m, ok):
+    """Remember how the automatic upgrade of this stick went."""
+    rec = {"mac": info.get("mac"), "from": info.get("fw"), "to": m["fw"], "ok": bool(ok),
+           "at": time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime())}
+    try:
+        os.makedirs(os.path.dirname(AUTO_UPGRADE_FILE), exist_ok=True)
+        with open(AUTO_UPGRADE_FILE + ".tmp", "w") as fh:
+            json.dump(rec, fh)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(AUTO_UPGRADE_FILE + ".tmp", AUTO_UPGRADE_FILE)
+    except OSError as e:
+        log(f"could not remember the automatic upgrade ({e})")
+
+
 def decide(kind, info, m):
     """Return a reason string when the policy says flash, else None."""
     pol = ENV["policy"]
@@ -1405,7 +1495,7 @@ def decide(kind, info, m):
             return None
         if pol == "upgrade" and info.get("fw") != m["fw"]:
             return f"installed {info.get('fw')} != bundled {m['fw']}"
-        return None
+        return auto_upgrade(info, m)
     if kind == "rest":
         if pol == "upgrade":
             return "border-router REST without THBR info API (older THBR or foreign OTBR)"
@@ -1512,6 +1602,210 @@ def sync_ble_proxy():
     return True
 
 
+# --------------------------------------------------------------------------- a pending dataset that never takes effect
+
+# MeshCoP TLV types, by number.
+TLV_NETWORK_NAME = 3
+TLV_NETWORK_KEY = 5
+TLV_ACTIVE_TIMESTAMP = 14
+TLV_PENDING_TIMESTAMP = 51
+TLV_DELAY_TIMER = 52
+TLV_NAMES = {0: "channel", 1: "PAN ID", 2: "extended PAN ID", 3: "network name",
+             4: "PSKc", 5: "network key", 7: "mesh-local prefix",
+             12: "security policy", 53: "channel mask", 74: "wake-up channel"}
+PENDING_REPAIR_DELAY_MS = 30000
+# When to try next; the network a replacement that was sent should leave
+# behind (a hash per TLV, no values), and the active timestamp it carries.
+_PENDING = {"next": 0.0, "expect": None, "ts": 0}
+
+
+def forget_pending_repair():
+    """The stick's network was changed on purpose (restore, flash): judge it afresh."""
+    _PENDING.update(next=0.0, expect=None, ts=0)
+
+
+def _stick_text(method, path, body=None, timeout=10.0):
+    """(status, body) of a REST call to the stick in plain text; (0, '') without an answer."""
+    headers = {"Accept": "text/plain"}
+    if body is not None:
+        headers["Content-Type"] = "text/plain"
+    req = urllib.request.Request(f"http://{ENV['stick']}{path}", data=body, method=method,
+                                 headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read().decode(errors="replace").strip()
+    except urllib.error.HTTPError as e:
+        return e.code, ""
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+        return 0, ""
+
+
+def parse_tlvs(text):
+    """A dataset in hex as a list of (type, value), or None when it is not one."""
+    try:
+        raw = bytes.fromhex(text)
+    except ValueError:
+        return None
+    out, i = [], 0
+    while i < len(raw):
+        if i + 2 > len(raw):
+            return None
+        t, n = raw[i], raw[i + 1]
+        i += 2
+        if n == 0xFF:                       # extended length
+            if i + 2 > len(raw):
+                return None
+            n = int.from_bytes(raw[i:i + 2], "big")
+            i += 2
+        if i + n > len(raw):
+            return None
+        out.append((t, raw[i:i + n]))
+        i += n
+    return out
+
+
+def encode_tlvs(tlvs):
+    out = bytearray()
+    for t, value in tlvs:
+        if len(value) < 0xFF:
+            out += bytes([t, len(value)])
+        else:
+            out += bytes([t, 0xFF]) + len(value).to_bytes(2, "big")
+        out += value
+    return out.hex()
+
+
+def network_fields(tlvs):
+    """What makes a dataset this network: a hash per TLV, timestamps and delay left out."""
+    skip = (TLV_ACTIVE_TIMESTAMP, TLV_PENDING_TIMESTAMP, TLV_DELAY_TIMER)
+    return {t: hashlib.sha256(value).hexdigest() for t, value in tlvs if t not in skip}
+
+
+def _seconds(value):
+    """The seconds of a MeshCoP timestamp."""
+    return int.from_bytes(value[:6], "big")
+
+
+def repair_stuck_pending():
+    """Replace a pending dataset that never takes effect with the network in use.
+
+    0.1.62 is the first firmware with REST API 2.0.0, and Home Assistant 2026.5
+    and newer (python-otbr-api 2.10) writes datasets with its names.  Firmware
+    0.1.61, asked by such a Home Assistant to change the channel, keeps the
+    channel and stores a freshly invented network as the pending dataset --
+    another network key, another PAN, no pending timestamp, no delay timer --
+    and answers the first such request with 201, so Home Assistant reports
+    success.  Measured with python-otbr-api 2.10 and 3.1.  Without a delay
+    timer OpenThread never applies it, but it stays, also through the upgrade
+    to 0.1.62, and while it is there Home Assistant 2026.10 and newer
+    (python-otbr-api 3.0) refuses every further channel change.  Nor is it
+    safe to keep: once a delay timer runs out, OpenThread puts a pending
+    dataset with another network key in place of the active one even when
+    its active timestamp is older, so a later write that gave it a delay
+    without replacing the key would move the stick onto that invented
+    network.  That last part is read from OpenThread's code
+    (dataset_manager.cpp), not seen happen.
+
+    The missing delay timer is the mark: such a dataset can never take effect,
+    so replacing it takes nothing away.  The replacement is the active dataset,
+    all of it, with the active timestamp one higher, a pending timestamp and a
+    delay of 30 s, sent as hex TLVs.  Both firmware versions lay it over the
+    pending dataset they hold -- 0.1.61 stores the result itself, 0.1.62 sends
+    it to the leader -- so every field the active dataset carries is replaced,
+    and one it lacks keeps the stuck dataset's value.  Measured on both: about
+    30 s later the active dataset was the one before in everything but its
+    timestamp, and no pending dataset was left.  The next look checks the same,
+    and names any field that differs.
+    """
+    st, text = _stick_text("GET", "/node/dataset/pending")
+    if st == 204 and _PENDING["expect"] is not None:
+        sa, ta = _stick_text("GET", "/node/dataset/active")
+        active = parse_tlvs(ta) if sa == 200 and ta else None
+        if not active:
+            return                          # look again next time
+        now, expect = network_fields(active), _PENDING["expect"]
+        stamp = dict(active).get(TLV_ACTIVE_TIMESTAMP)
+        took = stamp is not None and _seconds(stamp) >= _PENDING["ts"]
+        _PENDING["expect"] = None
+        differ = sorted(t for t in set(now) | set(expect) if now.get(t) != expect.get(t))
+        head = ("the replacement has taken effect: no pending dataset is left" if took else
+                "no pending dataset is left, but the active timestamp did not advance")
+        if not differ:
+            log(f"{head}, and the network is the one it was")
+        else:
+            log(f"{head}, and the network now differs from the one before in: "
+                + ", ".join(TLV_NAMES.get(t, f"TLV {t}") for t in differ))
+        return
+    if st != 200 or not text:
+        return
+    pending = parse_tlvs(text)
+    if not pending or any(t == TLV_DELAY_TIMER for t, _ in pending):
+        return                              # unreadable, or one on its way
+    if time.time() < _PENDING["next"]:
+        return
+    # Only on a THBR: a border router the add-on would not flash, it does not
+    # write datasets to either.
+    try:
+        info = http_json(f"http://{ENV['stick']}:{ENV['info_port']}/version")
+        role = str(http_json(f"http://{ENV['stick']}/node/state", timeout=5.0)).lower()
+    except (urllib.error.URLError, OSError, ValueError):
+        return
+    if not isinstance(info, dict) or info.get("product") != "THBR":
+        return
+    if role not in ("child", "router", "leader"):
+        return                              # not attached yet: look again later
+    st, atext = _stick_text("GET", "/node/dataset/active")
+    active = parse_tlvs(atext) if st == 200 and atext else None
+    if not active or not any(t == TLV_ACTIVE_TIMESTAMP for t, _ in active):
+        return
+    stuck, current = dict(pending), dict(active)
+    name = "".join(c if c.isprintable() else "?" for c in
+                   stuck.get(TLV_NETWORK_NAME, b"").decode(errors="replace"))[:32]
+    other_key = stuck.get(TLV_NETWORK_KEY) != current.get(TLV_NETWORK_KEY)
+    tlvs, new_ts = [], 0
+    for t, value in active:
+        if t in (TLV_PENDING_TIMESTAMP, TLV_DELAY_TIMER):
+            continue
+        if t == TLV_ACTIVE_TIMESTAMP:
+            new_ts = _seconds(value) + 1
+            value = new_ts.to_bytes(6, "big") + value[6:]
+        tlvs.append((t, value))
+    # The leader takes a pending dataset only with a newer pending timestamp
+    # than the one it holds, if it holds one at all.
+    stuck_ts = _seconds(stuck[TLV_PENDING_TIMESTAMP]) if TLV_PENDING_TIMESTAMP in stuck else 0
+    pending_ts = max(int(time.time()), stuck_ts + 1)
+    tlvs.append((TLV_PENDING_TIMESTAMP, pending_ts.to_bytes(6, "big") + b"\x00\x00"))
+    tlvs.append((TLV_DELAY_TIMER, PENDING_REPAIR_DELAY_MS.to_bytes(4, "big")))
+    # Home Assistant may have put a pending dataset of its own in place while
+    # this looked, and the write would lay the network in use over it -- undoing
+    # the change it carries.  Look once more, as close to the write as it gets.
+    st, again = _stick_text("GET", "/node/dataset/pending")
+    if st != 200 or again.lower() != text.lower():
+        return
+    _PENDING["next"] = time.time() + 3600    # one attempt an hour, whatever comes of it
+    log(f"the stick holds a pending dataset that never takes effect: network "
+        f"'{name}'{', another network key' if other_key else ''}, no delay timer")
+    log("    A channel change from Home Assistant 2026.5 or newer leaves one behind on "
+        "firmware 0.1.61, and Home Assistant 2026.10 and newer refuses every further "
+        "channel change while it is there.")
+    # Up to 40 s when the leader does not answer: 0.1.62 waits 30 s for it.  The
+    # loop stands still meanwhile, as it does for a mesh check.
+    st, _ = _stick_text("PUT", "/node/dataset/pending", encode_tlvs(tlvs).encode(), timeout=40.0)
+    if st not in (200, 201):
+        log(f"    could not replace it (HTTP {st or 'no answer'}); next try in an hour")
+        return
+    _PENDING["expect"], _PENDING["ts"] = network_fields(tlvs), new_ts
+    log(f"    replaced it with the network in use; that takes effect in about "
+        f"{PENDING_REPAIR_DELAY_MS // 1000} s, and the next look checks it.")
+    fw = info.get("fw")
+    if fw_tuple(fw) is not None and fw_tuple(fw) < AUTO_UPGRADE_BELOW:
+        log(f"    The channel has not changed, and on firmware {fw} a change from Home "
+            f"Assistant 2026.5 or newer does not take effect: update the stick first "
+            f"(the update button on the add-on's page).")
+    else:
+        log("    The channel has not changed: change it again if that was meant.")
+
+
 def check_identity():
     """Notice when the stick comes up on a different Thread network than before.
 
@@ -1534,7 +1828,12 @@ def check_identity():
         node = http_json(f"http://{ENV['stick']}/node", timeout=5.0)
     except (urllib.error.URLError, OSError, ValueError):
         return False                    # border router not up yet
-    now = {"extpanid": node.get("ExtPanId"), "name": node.get("NetworkName")}
+    # Firmware 0.1.62 on answers in ot-br-posix's lower camel case (REST API
+    # 2.0.0), older firmware with capitalised names -- and the add-on meets
+    # both: before it has flashed, and with flash: never.  Reading only one
+    # spelling would not fail, it would fall silent: no extpanid, no check.
+    now = {"extpanid": node.get("extPanId") or node.get("ExtPanId"),
+           "name": node.get("networkName") or node.get("NetworkName")}
     if not now["extpanid"]:
         return False
 
@@ -1964,7 +2263,9 @@ def cmd_run():
     elif kind == "none":
         log("pump exited — not flashing on a dead link (wrong THBR_DEVICE?)")
     if reason:
-        pump, _ = flash_cycle(pump, m, reason)
+        pump, ok = flash_cycle(pump, m, reason)
+        if reason.startswith(AUTO_UPGRADE_TAG):
+            note_auto_upgrade(info, m, ok)
 
     stopping = []
     signal.signal(signal.SIGTERM, lambda *_: stopping.append(1))
@@ -1982,6 +2283,7 @@ def cmd_run():
     last_check_reach = time.time() - 240
     unreachable = 0
     last_keepalive = 0.0
+    last_pending = time.time() - 240      # first look a minute after start
     while not stopping:
         time.sleep(1.0)
         if pump.poll() is not None:
@@ -2007,6 +2309,7 @@ def cmd_run():
             # change while the restore is still the obvious reason for it.
             identity_seen = False
             ble_synced = False
+            forget_pending_repair()
             with open(RESTORE_RES + ".tmp", "w") as fh:
                 fh.write(result)
             os.replace(RESTORE_RES + ".tmp", RESTORE_RES)
@@ -2035,6 +2338,7 @@ def cmd_run():
                 # The firmware just changed underneath both checks: ask again.
                 identity_seen = False
                 ble_synced = False
+                forget_pending_repair()
             with open(RES_FILE + ".tmp", "w") as fh:
                 fh.write(result)
             os.replace(RES_FILE + ".tmp", RES_FILE)
@@ -2119,6 +2423,12 @@ def cmd_run():
         if not ha_synced and time.time() - last_ha >= 60:
             last_ha = time.time()
             ha_synced = sync_ha_adapters()
+        if time.time() - last_pending >= 300:
+            last_pending = time.time()
+            try:
+                repair_stuck_pending()
+            except Exception as e:   # a slip here must not take the link down
+                log(f"looking at the pending dataset failed: {type(e).__name__}: {e}")
         if time.time() - last_status >= 600:
             last_status = time.time()
             try:

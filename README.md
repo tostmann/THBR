@@ -56,7 +56,8 @@ and the ring marks the leader.
   [`addon/DOCS.md`](addon/DOCS.md). The ESP32-H2 cannot run this: Espressif
   ships no border-router library for it.
 - Home Assistant OS or Supervised, or Home Assistant in Docker on a host you
-  control.
+  control, version 2026.5 or newer. The Supervisor checks that; under Docker
+  nothing does.
 
 ## Install on Home Assistant
 
@@ -93,8 +94,9 @@ this takes seconds rather than a build on your machine.
    [Choosing the right port](addon/DOCS.md#choosing-the-right-port) has the
    detail.
 4. **Start it** and watch the log. A stick that answers nothing is flashed
-   first, which takes about a minute; lines prefixed `[stick]` come from the
-   firmware itself. `br=running` means border routing is up.
+   first, which takes about a minute, and so, once, is a C6 stick running
+   THBR older than 0.1.62; lines prefixed `[stick]` come from the firmware
+   itself. `br=running` means border routing is up.
 5. **Restart Home Assistant once, when it asks.** Home Assistant binds its
    discovery sockets only on the network adapters its settings name, when it
    starts — without `tap0` among them nothing that announces itself across the
@@ -104,8 +106,8 @@ this takes seconds rather than a build on your machine.
    Assistant OS the *Network* settings page does not even offer `tap0`.
 6. **Add the router.** *Settings → Devices & services → Add integration →
    Open Thread Border Router*, and give it `http://192.168.45.2` — the stick's
-   address on the backbone, the `stick_addr` option if you changed it. Home
-   Assistant then imports the Thread network from it.
+   address on the backbone. Home Assistant then imports the Thread network
+   from it.
 
    It has to be typed in: Home Assistant discovers border routers over mDNS,
    and this router does announce itself there — but that discovery feeds the
